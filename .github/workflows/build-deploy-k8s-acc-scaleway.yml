@@ -60,19 +60,9 @@ jobs:
           SCW_REGION: ${{ vars.SCW_REGION }}
         run: .scripts/configure-acceptance-v3-kubeconfig.sh
 
-      # The image pull secret is no longer created here. It is provisioned by
-      # GitOps (infrastructure-operations, overlays/*-v3/documentation-registry-secret.yml)
-      # so this workflow needs no `secrets: create/update` grant in the namespace —
-      # which would otherwise let the CI identity read every secret in `default`
-      # (database credentials, Kratos cookie secrets, the Oathkeeper JWKS).
-      # See alkem-io/infrastructure-operations#2517.
-
-      - name: Deploy to Scaleway
-        uses: azure/k8s-deploy@51ca02a8b7225fbd0924aac359c5b336a5f1e5b4 # v7.0.0
-        with:
-          manifests: |
-            manifests/25-documentation-deployment-dev.yaml
-          images: |
-            ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }}
-          imagepullsecrets: |
-            alkemio-documentation-secret
+      # Only the image: the Deployment, its Service, its route and its pull secret belong to the Phoenix stack
+      # (infrastructure-operations, phoenix/base/35-documentation.yml), whose deployments keep the image that runs.
+      - name: Deploy to acceptance
+        env:
+          IMAGE: ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }}
+        run: .scripts/deploy-image.sh "$IMAGE"

@@ -17,10 +17,18 @@ jobs:
           username: ${{ secrets.REGISTRY_USERNAME }}
           password: ${{ secrets.REGISTRY_PASSWORD }}
 
+      # The tag is the commit sha and every environment builds it with the same arguments: an image already in the
+      # registry is this commit's build (the test nightly redeploys a develop commit the dev deployment already built).
       - name: 'Build & Push image'
+        env:
+          IMAGE: ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }}
         run: |
-          docker build -f Dockerfile . -t ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }} -t ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:latest
-          docker push ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }}
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "already pushed: alkemio-documentation:$GITHUB_SHA, build skipped"
+          else
+            docker build -f Dockerfile . -t "$IMAGE"
+            docker push "$IMAGE"
+          fi
 
   deploy:
     needs: build
