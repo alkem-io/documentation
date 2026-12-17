@@ -9,6 +9,7 @@ export default {
   'template-packs': { title: 'Gebruik template packs van andere organisaties' },
   'report-bug': { title: 'Meld een bug / signaleer een probleem' },
   whiteboards: { title: 'Gebruik whiteboards' },
+  'sign-memo': { title: 'Onderteken een memo met Cleverbase' },
   tutorials: { title: 'Tutorials' },
   '-- your-account': { type: 'separator', title: 'Je account' },
   'change-email': { title: 'Wijzig je e-mailadres' },
