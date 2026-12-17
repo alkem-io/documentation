@@ -22,14 +22,22 @@ jobs:
         run: |
           docker build -f Dockerfile . -t ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }} -t ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:latest
           docker push ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }}
+          # latest is the last release: the Phoenix stack starts a cluster without the site with it. Pushed here alone.
+          docker push ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:latest
 
+  # Sets the image of the Deployment alkemio-documentation-deployment on production-v4, the cluster that serves
+  # alkem.io, and nothing else of it: the Deployment, its Service and its route belong to the Phoenix stack
+  # (infrastructure-operations, phoenix/base/35-documentation.yml), whose deployments keep the image that runs.
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    # Supplies SCW_PRODUCTION_V3_* credentials and cluster coordinates. Also a
-    # place to attach required reviewers or a branch policy later — production
-    # currently has neither.
-    environment: production-v3
+    timeout-minutes: 15
+    concurrency:
+      group: documentation-production-v4
+      cancel-in-progress: false
+    # Supplies the SCW_* credential and cluster coordinates, to runs of main alone
+    # (.scripts/seed-production-v4-environment.sh makes it).
+    environment: production-v4
     steps:
       - name: "Checkout GitHub Action"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -45,39 +53,24 @@ jobs:
         with:
           version: "v1.36.1"
 
-      # Generates the kubeconfig on the runner from Scaleway API credentials and
-      # fences it to the v3 production cluster before anything is applied.
-      #
-      # NOTE: unlike the acceptance path, this replaces a WORKING mechanism.
-      # KUBECONFIG_SECRET_SCALEWAY_PROD does point at v3 and deploys have been
-      # succeeding. What it lacks is a target fence — if that secret were ever
-      # rotated to the wrong cluster, this repo would deploy there silently,
-      # whereas infrastructure-operations fails closed. This adopts the same
-      # fail-closed pattern and drops a long-lived stored credential.
-      - name: Configure and fence production-v3
+      - name: Configure and fence production-v4
         env:
-          SCW_PRODUCTION_V3_ACCESS_KEY: ${{ secrets.SCW_PRODUCTION_V3_ACCESS_KEY }}
-          SCW_PRODUCTION_V3_SECRET_KEY: ${{ secrets.SCW_PRODUCTION_V3_SECRET_KEY }}
-          SCW_PRODUCTION_V3_APPLICATION_ID: ${{ vars.SCW_PRODUCTION_V3_APPLICATION_ID }}
-          SCW_PRODUCTION_V3_CLUSTER_ID: ${{ vars.SCW_PRODUCTION_V3_CLUSTER_ID }}
-          SCW_PRODUCTION_V3_PROJECT_ID: ${{ vars.SCW_PRODUCTION_V3_PROJECT_ID }}
-          SCW_PRODUCTION_V3_ORGANIZATION_ID: ${{ vars.SCW_PRODUCTION_V3_ORGANIZATION_ID }}
-          SCW_PRODUCTION_V3_REGION: ${{ vars.SCW_PRODUCTION_V3_REGION }}
-        run: .scripts/configure-production-v3-kubeconfig.sh
+          SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_APPLICATION_ID: ${{ vars.SCW_APPLICATION_ID }}
+          SCW_CLUSTER_ID: ${{ vars.SCW_CLUSTER_ID }}
+          SCW_PROJECT_ID: ${{ vars.SCW_PROJECT_ID }}
+          SCW_ORGANIZATION_ID: ${{ vars.SCW_ORGANIZATION_ID }}
+          SCW_REGION: ${{ vars.SCW_REGION }}
+        run: .scripts/configure-production-v4-kubeconfig.sh
 
-      # The image pull secret is no longer created here. It is provisioned by
-      # GitOps (infrastructure-operations, overlays/*-v3/documentation-registry-secret.yml)
-      # so this workflow needs no `secrets: create/update` grant in the namespace —
-      # which would otherwise let the CI identity read every secret in `default`
-      # (database credentials, Kratos cookie secrets, the Oathkeeper JWKS).
-      # See alkem-io/infrastructure-operations#2517.
+      - name: Deploy to production-v4
+        env:
+          IMAGE: ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }}
+        run: .scripts/deploy-image.sh "$IMAGE"
 
-      - name: Deploy to Scaleway
-        uses: azure/k8s-deploy@51ca02a8b7225fbd0924aac359c5b336a5f1e5b4 # v7.0.0
-        with:
-          manifests: |
-            manifests/25-documentation-deployment-dev.yaml
-          images: |
-            ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }}
-          imagepullsecrets: |
-            alkemio-documentation-secret
+      - name: Check that alkem.io serves the documentation
+        run: >-
+          curl --fail --silent --show-error --location --output /dev/null
+          --retry 5 --retry-delay 5 --retry-all-errors --max-time 30
+          https://alkem.io/documentation/en-US

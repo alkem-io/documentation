@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 #
-# Generate a kubeconfig for the Scaleway v3 PRODUCTION cluster on the runner.
+# Generate a kubeconfig for the Scaleway production-v4 cluster (it serves alkem.io) on the runner.
 #
 # Mirrors .scripts/configure-acceptance-v3-kubeconfig.sh. Keep the two in step:
-# they differ only in their pinned target UUIDs and profile filename.
+# they differ only in their pinned target UUIDs, profile filename and the application id: here it is the
+# variable SCW_APPLICATION_ID of the GitHub environment (seed-production-v4-environment.sh sets it), and the
+# credential must belong to it.
 #
-# WHY auth-method=cli AND NOT legacy: the v3 clusters issue credentials through
+# WHY auth-method=cli AND NOT legacy: these clusters issue credentials through
 # an `exec` plugin that shells out to the scw CLI. An earlier revision of this
 # script asked for `auth-method=legacy` to get a self-contained static-token
 # kubeconfig instead. That endpoint rejects the Project-scoped
@@ -20,11 +22,8 @@ set -euo pipefail
 # kubeconfig portable for the lifetime of the runner job without asking
 # Scaleway for a privileged legacy kubeconfig.
 #
-# TARGET FENCE: the previous stored-secret approach (KUBECONFIG_SECRET_SCALEWAY_PROD)
-# had no way to assert which cluster it pointed at. If that secret were ever
-# rotated to the wrong cluster this repo would deploy there silently. Every
-# pinned constant below is asserted before anything is applied, so a wrong
-# cluster, Project, region, or application fails closed.
+# TARGET FENCE: the cluster, Project, region and deployer group are pinned below and asserted before anything
+# is applied, so an environment that names something else fails closed.
 #
 # Secrets are consumed from the environment and never echoed. Do not add
 # `set -x` here, and do not print $HOME/.kube/config.
@@ -32,40 +31,35 @@ set -euo pipefail
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
 : "${HOME:?HOME is required}"
 : "${GITHUB_PATH:?GITHUB_PATH is required}"
-: "${SCW_PRODUCTION_V3_ACCESS_KEY:?SCW_PRODUCTION_V3_ACCESS_KEY is required}"
-: "${SCW_PRODUCTION_V3_SECRET_KEY:?SCW_PRODUCTION_V3_SECRET_KEY is required}"
-: "${SCW_PRODUCTION_V3_APPLICATION_ID:?SCW_PRODUCTION_V3_APPLICATION_ID is required}"
-: "${SCW_PRODUCTION_V3_CLUSTER_ID:?SCW_PRODUCTION_V3_CLUSTER_ID is required}"
-: "${SCW_PRODUCTION_V3_PROJECT_ID:?SCW_PRODUCTION_V3_PROJECT_ID is required}"
-: "${SCW_PRODUCTION_V3_ORGANIZATION_ID:?SCW_PRODUCTION_V3_ORGANIZATION_ID is required}"
-: "${SCW_PRODUCTION_V3_REGION:?SCW_PRODUCTION_V3_REGION is required}"
+: "${SCW_ACCESS_KEY:?SCW_ACCESS_KEY is required}"
+: "${SCW_SECRET_KEY:?SCW_SECRET_KEY is required}"
+: "${SCW_APPLICATION_ID:?SCW_APPLICATION_ID is required}"
+: "${SCW_CLUSTER_ID:?SCW_CLUSTER_ID is required}"
+: "${SCW_PROJECT_ID:?SCW_PROJECT_ID is required}"
+: "${SCW_ORGANIZATION_ID:?SCW_ORGANIZATION_ID is required}"
+: "${SCW_REGION:?SCW_REGION is required}"
 
-readonly target_cluster=62166d69-76c6-43a1-85af-d0040c1449d0
-readonly target_project=069a6063-fb1d-427d-ab59-a69dc3971ccd
+readonly target_cluster=92a8c41d-1b69-4da5-9950-4a29775b2c9b
+readonly target_project=fa8dd1ed-06b7-4f75-8b1a-c25df3c025d3
 readonly target_region=nl-ams
-readonly target_endpoint=https://62166d69-76c6-43a1-85af-d0040c1449d0.api.k8s.nl-ams.scw.cloud:6443
-readonly target_application=e8a9d9c6-4681-4a54-8439-be646c48a9ad
-readonly target_deployer_group=scaleway:group:2f7adaf1-305f-42f9-b9b4-8c8fe21eb03f
-readonly target_admin_group=scaleway:group:49455e82-43ef-4604-8a1d-73015b72176c
+readonly target_endpoint=https://92a8c41d-1b69-4da5-9950-4a29775b2c9b.api.k8s.nl-ams.scw.cloud:6443
+readonly target_deployer_group=scaleway:group:843e2ef5-443d-4eb7-a0a9-e2902326f2f8
+readonly target_admin_group=scaleway:group:5a40c725-d36c-408d-952f-2a7be410018c
 readonly kubectl_request_timeout=30s
 # scaleway-cli v2.59.0 linux/amd64 — same pin as infrastructure-operations.
 readonly scw_cli_sha256=e9606386ddbf7885f06d5d585d04356559039c55252bf2abd99e55b69f3d94f6
 
 # Fail before touching any cluster if the environment points somewhere else.
-[[ $SCW_PRODUCTION_V3_CLUSTER_ID == "$target_cluster" ]] || {
-  echo "FAIL: cluster id $SCW_PRODUCTION_V3_CLUSTER_ID is not $target_cluster" >&2
+[[ $SCW_CLUSTER_ID == "$target_cluster" ]] || {
+  echo "FAIL: cluster id $SCW_CLUSTER_ID is not $target_cluster" >&2
   exit 1
 }
-[[ $SCW_PRODUCTION_V3_PROJECT_ID == "$target_project" ]] || {
-  echo "FAIL: project id $SCW_PRODUCTION_V3_PROJECT_ID is not $target_project" >&2
+[[ $SCW_PROJECT_ID == "$target_project" ]] || {
+  echo "FAIL: project id $SCW_PROJECT_ID is not $target_project" >&2
   exit 1
 }
-[[ $SCW_PRODUCTION_V3_REGION == "$target_region" ]] || {
-  echo "FAIL: region $SCW_PRODUCTION_V3_REGION is not $target_region" >&2
-  exit 1
-}
-[[ $SCW_PRODUCTION_V3_APPLICATION_ID == "$target_application" ]] || {
-  echo "FAIL: application id $SCW_PRODUCTION_V3_APPLICATION_ID is not $target_application" >&2
+[[ $SCW_REGION == "$target_region" ]] || {
+  echo "FAIL: region $SCW_REGION is not $target_region" >&2
   exit 1
 }
 
@@ -84,18 +78,18 @@ export PATH="$RUNNER_TEMP/bin:$PATH"
 # Keep the API key in a job-local profile. Unset the environment variables
 # before generating the kubeconfig: otherwise scw copies the token into the
 # kubeconfig instead of emitting the intended exec-credential reference.
-readonly scw_config="$RUNNER_TEMP/scw-documentation-production-v3.yaml"
+readonly scw_config="$RUNNER_TEMP/scw-documentation-production-v4.yaml"
 printf 'access_key: %s\nsecret_key: %s\ndefault_organization_id: %s\ndefault_project_id: %s\ndefault_region: %s\ndefault_zone: %s\n' \
-  "$SCW_PRODUCTION_V3_ACCESS_KEY" \
-  "$SCW_PRODUCTION_V3_SECRET_KEY" \
-  "$SCW_PRODUCTION_V3_ORGANIZATION_ID" \
-  "$SCW_PRODUCTION_V3_PROJECT_ID" \
-  "$SCW_PRODUCTION_V3_REGION" \
+  "$SCW_ACCESS_KEY" \
+  "$SCW_SECRET_KEY" \
+  "$SCW_ORGANIZATION_ID" \
+  "$SCW_PROJECT_ID" \
+  "$SCW_REGION" \
   nl-ams-1 >"$scw_config"
 chmod 600 "$scw_config"
-unset SCW_PRODUCTION_V3_ACCESS_KEY SCW_PRODUCTION_V3_SECRET_KEY
+unset SCW_ACCESS_KEY SCW_SECRET_KEY
 
-scw --config "$scw_config" k8s kubeconfig get "$SCW_PRODUCTION_V3_CLUSTER_ID" \
+scw --config "$scw_config" k8s kubeconfig get "$SCW_CLUSTER_ID" \
   region="$target_region" auth-method=cli \
   > "$HOME/.kube/config"
 
@@ -115,7 +109,7 @@ exec_args=$(kubectl config view --minify --raw -o jsonpath='{.users[0].user.exec
 }
 
 generated_context="$(kubectl config current-context)"
-target_context="production-v3-$SCW_PRODUCTION_V3_CLUSTER_ID"
+target_context="production-v4-$SCW_CLUSTER_ID"
 if [[ $generated_context != "$target_context" ]]; then
   kubectl config rename-context "$generated_context" "$target_context" >/dev/null
 fi
@@ -137,7 +131,7 @@ current_endpoint="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0
 # admin path. ROLE is an IAM/RBAC property; an access-key name cannot downscope
 # a more privileged application.
 actual_username=$(kubectl auth whoami --request-timeout="$kubectl_request_timeout" -o jsonpath='{.status.userInfo.username}')
-[[ $actual_username == "scaleway:bearer:$target_application" ]] || {
+[[ $actual_username == "scaleway:bearer:$SCW_APPLICATION_ID" ]] || {
   echo "FAIL: credential bearer $actual_username is not the documentation deployer application" >&2
   exit 1
 }
@@ -152,7 +146,7 @@ has_group() {
 }
 
 has_group "$target_deployer_group" || {
-  echo "FAIL: credential is not in the production-v3 deployer group" >&2
+  echo "FAIL: credential is not in the production-v4 deployer group" >&2
   exit 1
 }
 if has_group scaleway:cluster-write || has_group system:masters || has_group "$target_admin_group"; then
