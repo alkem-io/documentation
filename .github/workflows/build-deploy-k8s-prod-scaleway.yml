@@ -22,6 +22,8 @@ jobs:
         run: |
           docker build -f Dockerfile . -t ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }} -t ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:latest
           docker push ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:${{ github.sha }}
+          # latest is the last release: the Phoenix stack starts a cluster without the site with it. Pushed here alone.
+          docker push ${{ secrets.REGISTRY_LOGIN_SERVER }}/alkemio-documentation:latest
 
   # Sets the image of the Deployment alkemio-documentation-deployment on production-v4, the cluster that serves
   # alkem.io, and nothing else of it: the Deployment, its Service and its route belong to the Phoenix stack
