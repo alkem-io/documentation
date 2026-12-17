@@ -1,15 +1,18 @@
 ###############################################################################
 # workspace#036-distroless-wave-1 (DOC-7) — hardened securityContext.
 #
-# SCOPE WARNING — despite the "-dev" suffix, this ONE file is the ONLY live
-# apply path for the documentation Deployment, and it is applied by ALL FIVE
+# SCOPE WARNING — despite the "-dev" suffix, this ONE file is applied by FOUR
 # deploy workflows via `azure/k8s-deploy`:
 #   build-deploy-k8s-dev-hetzner.yml       (push: develop)
 #   build-deploy-k8s-acc-scaleway.yml      (push: develop)
 #   build-deploy-k8s-test-hetzner.yml      (workflow_dispatch)
 #   build-deploy-k8s-sandbox-hetzner.yml   (workflow_dispatch)
-#   build-deploy-k8s-prod-scaleway.yml     (push: main)
-# Edit it as a five-environment change, not a dev-only one.
+# Edit it as a four-environment change, not a dev-only one.
+#
+# PRODUCTION does not use it: there the Deployment is part of the Phoenix stack
+# (infrastructure-operations/phoenix/base/35-documentation.yml) and
+# build-deploy-k8s-prod-scaleway.yml only sets its image. A change to the pod
+# below has to be made there too.
 #
 # The two other Deployment copies of this workload —
 #   dev-orchestration/01-alkemio-platform/base/.../documentation/11-documentation-deployment.yml
@@ -25,7 +28,7 @@
 # passes that exact tag to `azure/k8s-deploy` `images:` alongside THIS file
 # from the SAME commit. The securityContext below and the `USER 65532` added
 # to the Dockerfile in the same commit therefore always arrive together — in
-# every environment, including production when develop→main is promoted.
+# every environment but production (see above).
 ###############################################################################
 kind: Deployment
 apiVersion: apps/v1
